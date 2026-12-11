@@ -1,0 +1,214 @@
+'use client';
+
+import QRCode from 'qrcode';
+import { useState } from 'react';
+import { encryptPayload, randomDropId, type DropMeta } from '@/lib/crypto';
+import { uploadDrop } from '@/lib/upload-client';
+
+type Mode = 'file' | 'text';
+type Phase = 'idle' | 'working' | 'done';
+type Tone = 'ok' | 'run' | 'err';
+type LogLine = { tone: Tone; msg: string };
+
+function fmtBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${(n / 1024 ** 2).toFixed(2)} MiB`;
+}
+
+const TAG: Record<Tone, React.ReactNode> = {
+  ok: <span className="green">[ OK ]</span>,
+  run: <span className="amber">[ .. ]</span>,
+  err: <span className="red">[FAIL]</span>,
+};
+
+export default function Home() {
+  const [mode, setMode] = useState<Mode>('file');
+  const [text, setText] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [hot, setHot] = useState(false);
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [log, setLog] = useState<LogLine[]>([]);
+  const [link, setLink] = useState('');
+  const [qr, setQr] = useState('');
+  const [showQr, setShowQr] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const ready = mode === 'text' ? text.length > 0 : file !== null;
+  const busy = phase === 'working';
+
+  // Each step owns one of the four log lines, updating it in place.
+  const setLine = (i: number, tone: Tone, msg: string) =>
+    setLog((prev) => {
+      const next = prev.slice();
+      next[i] = { tone, msg };
+      return next;
+    });
+
+  async function execute() {
+    setLog([]);
+    setPhase('working');
+    setCopied(false);
+    setShowQr(false);
+    let step = 0;
+    try {
+      // 1. Read input
+      const id = randomDropId();
+      let meta: DropMeta;
+      let bytes: Uint8Array;
+      if (mode === 'text') {
+        meta = { kind: 'text' };
+        bytes = new TextEncoder().encode(text);
+      } else {
+        const f = file!;
+        meta = { kind: 'file', name: f.name, type: f.type || 'application/octet-stream', size: f.size };
+        bytes = new Uint8Array(await f.arrayBuffer());
+      }
+
+      // 2. Keygen + encrypt (encryptPayload does both; we log them as two steps)
+      setLine(0, 'run', 'keygen: AES-256-GCM key + 96-bit IV via crypto.subtle (local)');
+      step = 0;
+      const t0 = performance.now();
+      const { ciphertext, key, iv } = await encryptPayload(id, meta, bytes);
+      const ms = Math.max(1, Math.round(performance.now() - t0));
+      setLine(0, 'ok', 'keygen: 256-bit key + 96-bit IV generated locally. never transmitted.');
+      setLine(1, 'ok', `encrypt: ${fmtBytes(bytes.length)} → ${fmtBytes(ciphertext.length)} ciphertext in ${ms}ms (name+mime sealed)`);
+
+      // 3. Upload ciphertext to R2
+      step = 2;
+      setLine(2, 'run', `upload: drops/${id}.bin → r2 [private] 0%`);
+      await uploadDrop(id, ciphertext, (pct) =>
+        setLine(2, 'run', `upload: drops/${id}.bin → r2 [private] ${Math.round(pct)}%`),
+      );
+      setLine(2, 'ok', `upload: ${fmtBytes(ciphertext.length)} stored as drops/${id}.bin`);
+
+      // 4. Build link
+      step = 3;
+      const uri = `${window.location.origin}/d/${id}#k=${key}&iv=${iv}`;
+      // Black modules on a green field: on-theme, and scans on every phone camera
+      // (inverted green-on-black QR codes fail on some older scanners).
+      const svg = await QRCode.toString(uri, {
+        type: 'svg',
+        errorCorrectionLevel: 'M',
+        margin: 2,
+        color: { dark: '#000000', light: '#00FF41' },
+      });
+      setLine(3, 'ok', 'uri: ready. self-destructs on first read or in 24h.');
+      setLink(uri);
+      setQr(svg);
+      setText('');
+      setFile(null);
+      setPhase('done');
+    } catch (e) {
+      setLine(step, 'err', `error: ${(e as Error).message || 'unknown failure'}`);
+      setPhase('idle');
+    }
+  }
+
+  async function copy() {
+    await navigator.clipboard.writeText(link);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
+
+  function onDrop(e: React.DragEvent) {
+    e.preventDefault();
+    setHot(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) {
+      setFile(f);
+      setMode('file');
+    }
+  }
+
+  const logView = log.length > 0 && (
+    <div className="log" aria-live="polite">
+      {log.map((l, i) =>
+        l ? (
+          <div key={i} className={`log-line${busy && i === log.length - 1 ? ' cursor' : ''}`}>
+            {TAG[l.tone]} {l.msg}
+          </div>
+        ) : null,
+      )}
+    </div>
+  );
+
+  if (phase === 'done') {
+    return (
+      <>
+        <p className="label">&gt; SHARE_URI</p>
+        <div className="uri">{link}</div>
+        <div className="actions">
+          <button className="btn primary" onClick={copy}>
+            {copied ? '[ COPIED ]' : '[ COPY_URI ]'}
+          </button>
+          <button className="btn" onClick={() => setShowQr((v) => !v)} aria-pressed={showQr}>
+            [ TOGGLE_QR ]
+          </button>
+          <button className="btn" onClick={() => { setPhase('idle'); setLog([]); }}>
+            [ NEW_DROP ]
+          </button>
+        </div>
+        {showQr && <div className="qr" dangerouslySetInnerHTML={{ __html: qr }} />}
+        <div className="warn">
+          ! BURN-AFTER-READ: this URI works exactly once. Opening it purges the data. Unopened drops are
+          wiped after 24h. Everything after # is the key; anyone holding the full URI can read it.
+        </div>
+        {logView}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="tabs" role="tablist">
+        <button className="tab" role="tab" aria-selected={mode === 'file'} onClick={() => setMode('file')} disabled={busy}>
+          [ FILE ]
+        </button>
+        <button className="tab" role="tab" aria-selected={mode === 'text'} onClick={() => setMode('text')} disabled={busy}>
+          [ TEXT ]
+        </button>
+      </div>
+
+      {mode === 'text' ? (
+        <div className="field">
+          <textarea
+            placeholder="> paste secret payload_"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={busy}
+            spellCheck={false}
+            autoComplete="off"
+          />
+        </div>
+      ) : (
+        <label
+          className={`drop${hot ? ' hot' : ''}`}
+          onDragOver={(e) => { e.preventDefault(); setHot(true); }}
+          onDragLeave={() => setHot(false)}
+          onDrop={onDrop}
+        >
+          <input type="file" disabled={busy} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          {file ? (
+            <>
+              <div><span className="prompt">&gt;</span><span className="fname">{file.name}</span></div>
+              <div className="muted">size={fmtBytes(file.size)} type={file.type || 'unknown'} · click to change</div>
+            </>
+          ) : (
+            <>
+              <div><span className="prompt">&gt;</span>drop file here<span className="cursor" /></div>
+              <div className="muted">or click to select · encrypted before it leaves this device</div>
+            </>
+          )}
+        </label>
+      )}
+
+      <div className="actions">
+        <button className="btn primary wide" disabled={!ready || busy} onClick={execute}>
+          {busy ? '[ EXECUTING... ]' : '[ ENCRYPT & UPLOAD ]'}
+        </button>
+      </div>
+      {logView}
+    </>
+  );
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Must match the Worker name you pick in the Cloudflare dashboard.
+  "name": "deaddrop",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  // Encrypted drops + claim locks. Create this bucket first (see README).
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "deaddrop"
+    }
+  ],
+  "vars": {
+    // Max encrypted upload size in MB. Change here or override in the dashboard.
+    "MAX_UPLOAD_MB": "100"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
