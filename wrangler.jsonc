@@ -1,0 +1,52 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "deaddrop",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public",
+    "webcrypto_modern_algorithms"
+  ],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "deaddrop"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "DROP_LOCK",
+        "class_name": "DropLockDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1-drop-lock",
+      "new_classes": ["DropLockDO"]
+    }
+  ],
+  // OpenNext compiles the main worker; the DO class is included via the
+  // rules / additional modules path. Point wrangler at the source so the
+  // class is registered.
+  "rules": [
+    {
+      "type": "ESModule",
+      "globs": ["durable-objects/**/*.ts"]
+    }
+  ],
+  "vars": {
+    "MAX_UPLOAD_MB": "500"
+  },
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  }
+}
