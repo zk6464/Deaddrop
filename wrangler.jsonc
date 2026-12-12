@@ -1,0 +1,32 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Must match the Worker name you pick in the Cloudflare dashboard.
+  "name": "deaddrop",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  // Encrypted drops + claim locks. Create this bucket first (see README).
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "deaddrop"
+    }
+  ],
+  "vars": {
+    // Max encrypted upload size in MB. Change here or override in the dashboard.
+    "MAX_UPLOAD_MB": "100"
+  },
+  // Privacy: no Worker logs, and no workers.dev / preview hostnames, so the
+  // Cloudflare rate limit on zkdd.net can't be bypassed. Keep these in sync
+  // with the dashboard so a deploy never undoes them.
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  }
+}
+ 
